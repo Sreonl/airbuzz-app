@@ -57,7 +57,7 @@ struct AB_Session {
     size_t packet_size;
     AB_Operation operation;
     Phase phase;
-    int original, result, reply;
+    int original, target, result, reply;
     const char* message;
     unsigned operation_ms, handoff_ms, request_ms;
     uint64_t deadline, handoff_deadline, pause_deadline, request_deadline, handshake_deadline;
@@ -200,7 +200,8 @@ static void handoff(AB_Session* s) {
 static void fail(AB_Session* s, int error, const char* message) {
     s->result = error; s->message = message;
     if (s->pending) { GG_CoapEndpoint_CancelRequest(s->endpoint, s->request); s->pending = false; }
-    if (s->write_sent && s->original && s->phase != RESTORE && s->endpoint && !s->lost) {
+    if (s->write_sent && s->original && s->operation != AB_OP_PULSE && s->phase != RESTORE
+        && s->endpoint && !s->lost) {
         log_line(s, "Attempting best-effort restore");
         request(s, RESTORE, s->original, 0);
     } else handoff(s);
@@ -209,7 +210,7 @@ static void complete(AB_Session* s) {
     atomic_store(&s->muted, true); s->phase = DONE; clear_stack(s);
     GG_Timer_Unschedule(s->timer);
     log_line(s, "Handoff finished");
-    s->done(s->context, s->result, s->original, s->message);
+    s->done(s->context, s->result, s->result == AB_OK ? s->target : s->original, s->message);
 }
 static void advance(AB_Session* s) {
     int value = s->reply;
@@ -221,21 +222,24 @@ static void advance(AB_Session* s) {
     }
     switch (s->phase) {
         case FIRST:
-            s->original = value;
+            s->original = s->target = value;
             if (s->operation == AB_OP_READ) handoff(s);
+            else if (s->operation == AB_OP_PULSE) { s->target = 5 - value; request(s, TAP, s->target, 0); }
+            else if (s->operation == AB_OP_SAME) request(s, TAP, value, 0);
             else request(s, s->operation == AB_OP_TAP ? TAP : ALT, 5 - value,
                          s->operation == AB_OP_TAP ? value : 0);
             break;
-        case ALT: s->phase = PAUSE; s->pause_deadline = now_ms() + 800; break;
+        case ALT: s->phase = PAUSE; s->pause_deadline = now_ms() + (s->operation == AB_OP_SPLIT ? 0 : 800); break;
         case TAP: case ORIGINAL: case CORRECT:
             request(s, s->phase == CORRECT ? FINAL_READ : VERIFY, 0, 0); break;
         case VERIFY:
-            if (value == s->original) handoff(s);
-            else request(s, CORRECT, s->original, 0);
+            if (value == s->target) handoff(s);
+            else request(s, CORRECT, s->target, 0);
             break;
         case FINAL_READ:
-            if (value == s->original) handoff(s);
-            else fail(s, AB_ERR_SETTING, "Could not restore the original strength");
+            if (value == s->target) handoff(s);
+            else fail(s, AB_ERR_SETTING, s->operation == AB_OP_PULSE ? "Could not change the strength"
+                                                                      : "Could not restore the original strength");
             break;
         default: break;
     }
@@ -323,7 +327,7 @@ static void start(void* context) {
     GG_Timer_Schedule(s->timer, GG_CAST(s, GG_TimerListener), 5);
 }
 int AB_Session_Start(AB_Session* s, AB_Operation op) {
-    if (!s || op < AB_OP_READ || op > AB_OP_DOUBLE) return AB_ERR_ARGUMENT;
+    if (!s || op < AB_OP_READ || op > AB_OP_SPLIT) return AB_ERR_ARGUMENT;
     pthread_mutex_lock(&s->mutex);
     int result = AB_ERR_BUSY;
     if (!s->started) {

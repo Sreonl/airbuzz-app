@@ -29,7 +29,8 @@ final class AirLink: NSObject, @unchecked Sendable {
     static let serviceID = CBUUID(string: "abbaff00-e56a-484c-b832-8b17cf6cbfe8")
     static let txID = CBUUID(string: "abbaff01-e56a-484c-b832-8b17cf6cbfe8")
     static let rxID = CBUUID(string: "abbaff02-e56a-484c-b832-8b17cf6cbfe8")
-    enum Operation: Sendable { case read, tap, double }
+    static let bandKey = "bandIdentifier"
+    enum Operation: Sendable { case read, pulse, double, tap, same, split }
     struct Request: Sendable {
         let id: UUID
         let operation: Operation
@@ -68,7 +69,13 @@ final class AirLink: NSObject, @unchecked Sendable {
     }
 
     func buzz(_ mode: BuzzMode = .single) async throws -> Int {
-        try await perform(mode == .single ? .tap : .double)
+        switch mode {
+        case .quick: try await perform(.tap)
+        case .single: try await perform(.pulse)
+        case .same: try await perform(.same)
+        case .split: try await perform(.split)
+        case .double: try await perform(.double)
+        }
     }
 
     func readIntensity() async throws -> Int { try await perform(.read) }
@@ -120,7 +127,7 @@ final class AirLink: NSObject, @unchecked Sendable {
         switch central.state {
         case .poweredOn:
             if peripheral != nil || retrieveBand() {
-                if isWarm { beginSession() } else { ensureLink() }
+                if isWarm { beginSession() } else { ensureLink(); awaitLink() }
                 return
             }
             guard !central.isScanning else { return }
@@ -165,14 +172,39 @@ final class AirLink: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Finds the band without scanning: one iOS already holds, else the one
+    /// linked before. A band that dropped Bluetooth is in neither the connected
+    /// list nor a service scan, but a connect by identifier stays pending until
+    /// it is back in reach.
     func retrieveBand() -> Bool {
-        guard let band = central.retrieveConnectedPeripherals(withServices: [Self.serviceID]).first else { return false }
-        connect(band)
+        let saved = UserDefaults.standard.string(forKey: Self.bandKey).flatMap(UUID.init(uuidString:))
+        let held = central.retrieveConnectedPeripherals(withServices: [Self.serviceID])
+        if let band = held.first(where: { $0.identifier == saved }) ?? held.first {
+            connect(band)
+            return true
+        }
+        guard let saved, let band = central.retrievePeripherals(withIdentifiers: [saved]).first else { return false }
+        connect(band, found: false)
         return true
+    }
+
+    /// Fails the active request when the band does not link in time, instead of
+    /// waiting out the whole operation deadline.
+    func awaitLink() {
+        guard let id = active?.id, !linkReady else { return }
+        scanDeadline?.cancel()
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.active?.id == id, !self.linkReady else { return }
+            self.finish(.failure(AirFailure(message: "No Fitbit Air found. Keep the band nearby and try again.")))
+        }
+        scanDeadline = timeout
+        queue.asyncAfter(deadline: .now() + 15, execute: timeout)
     }
 
     func markReady() {
         linkReady = true
+        scanDeadline?.cancel()
+        if let peripheral { UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Self.bandKey) }
         log("Band link ready")
         Task { @MainActor in AirStatus.shared.linked = true }
         if active != nil { beginSession() }
@@ -185,14 +217,15 @@ final class AirLink: NSObject, @unchecked Sendable {
         Task { @MainActor in AirStatus.shared.linked = false }
     }
 
-    func connect(_ band: CBPeripheral) {
+    func connect(_ band: CBPeripheral, found: Bool = true) {
         central.stopScan()
         scanDeadline?.cancel()
         peripheral = band
         band.delegate = self
-        let description = "Band found: \(band.name ?? "Fitbit Air")"
+        let name = band.name ?? "Fitbit Air"
+        let description = found ? "Band found: \(name)" : "Waiting for \(name)"
         Task { @MainActor in AirStatus.shared.band = description }
-        publish(description)
+        if found || active != nil { publish(description) } else { log(description) }
         central.connect(band)
     }
 
@@ -241,8 +274,11 @@ final class AirLink: NSObject, @unchecked Sendable {
         }
         let operation: AB_Operation = switch active.operation {
         case .read: AB_OP_READ
-        case .tap: AB_OP_TAP
+        case .pulse: AB_OP_PULSE
         case .double: AB_OP_DOUBLE
+        case .tap: AB_OP_TAP
+        case .same: AB_OP_SAME
+        case .split: AB_OP_SPLIT
         }
         publish("Talking to band (\(maxPacketSize)-byte packets)")
         if AB_Session_Start(session, operation) != AB_OK {

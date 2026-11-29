@@ -3,9 +3,11 @@ import SwiftUI
 struct ContentView: View {
     @State private var status = AirStatus.shared
     @State private var running = false
-    @State private var mode: BuzzMode = .single
+    @AppStorage(BuzzMode.storageKey) private var mode: BuzzMode = .single
     @State private var showSetup = false
     @State private var showLog = false
+    @State private var showTimer = false
+    @State private var timer = BuzzTimer.shared
     @State private var taps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -13,6 +15,9 @@ struct ContentView: View {
         NavigationStack {
             ZStack {
                 Color(.systemBackground).ignoresSafeArea()
+                if showTimer {
+                    TimerView { setTimer(shown: false) }.transition(Self.fade)
+                } else {
                 VStack(spacing: 0) {
                     StatusPill(status: status).padding(.top, 8)
 
@@ -29,13 +34,25 @@ struct ContentView: View {
 
                     Spacer()
 
-                    ModeToggle(mode: $mode).padding(.bottom, 20)
-                    notificationsButton
+                    ModePicker(mode: $mode).padding(.bottom, 20)
+                    HStack(spacing: 10) {
+                        timerButton
+                        notificationsButton
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 12)
                 }
                 .frame(maxWidth: .infinity)
+                .transition(Self.fade)
+                }
             }
+            .navigationTitle(showTimer ? "Timer" : "")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    if showTimer {
+                        Button("Close", systemImage: "xmark") { setTimer(shown: false) }
+                    } else {
                     Menu {
                         Button("Read strength", systemImage: "gauge.with.dots.needle.33percent") { run(read: true) }
                             .disabled(running)
@@ -43,12 +60,20 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "ellipsis")
                     }
+                    }
                 }
             }
             .sheet(isPresented: $showSetup) { AutomationGuide() }
             .sheet(isPresented: $showLog) { ActivityLog(status: status) }
             .sensoryFeedback(.impact(weight: mode == .double ? .heavy : .medium), trigger: taps)
         }
+    }
+
+    /// Both screens cross-fade at the same time.
+    private static let fade = AnyTransition.opacity.animation(.easeInOut(duration: 0.3))
+
+    private func setTimer(shown: Bool) {
+        withAnimation { showTimer = shown }
     }
 
     @ViewBuilder private var lastResult: some View {
@@ -87,8 +112,27 @@ struct ContentView: View {
                 .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 1))
         }
         .buttonStyle(PressableStyle(scale: 0.98))
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
+    }
+
+    private var timerButton: some View {
+        Button { setTimer(shown: true) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "timer")
+                if timer.running {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(BuzzTimer.label(timer.remaining(at: context.date))).monospacedDigit()
+                    }
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(timer.running ? Color(.systemBackground) : .primary)
+            .padding(.horizontal, 18)
+            .frame(minWidth: 52, minHeight: 50)
+            .background(timer.running ? AnyShapeStyle(Color.primary) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .capsule)
+            .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 1))
+        }
+        .buttonStyle(PressableStyle(scale: 0.96))
+        .accessibilityLabel("Timer")
     }
 
     private func run(read: Bool) {
@@ -137,37 +181,58 @@ private struct PulseButton: View {
     }
 }
 
-// MARK: - Mode toggle
+// MARK: - Vibration picker
 
-private struct ModeToggle: View {
+private struct ModePicker: View {
     @Binding var mode: BuzzMode
-    @Namespace private var ns
 
     var body: some View {
-        HStack(spacing: 0) {
-            segment("Single", .single)
-            segment("Double", .double)
-        }
-        .padding(4)
-        .background(.quaternary.opacity(0.5), in: .capsule)
-    }
-
-    private func segment(_ title: String, _ value: BuzzMode) -> some View {
-        let selected = mode == value
-        return Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(selected ? Color(.systemBackground) : .primary)
-            .frame(width: 94, height: 36)
-            .background {
-                if selected {
-                    Capsule().fill(Color.primary)
-                        .matchedGeometryEffect(id: "segment", in: ns)
+        Menu {
+            Picker("Vibration", selection: $mode) {
+                ForEach(BuzzMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                ModeGlyph(mode: mode)
+                    .frame(width: 34, height: 34)
+                    .background(.background, in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode.title).font(.subheadline.weight(.semibold))
+                    Text(mode.detail).font(.caption).foregroundStyle(.secondary)
                 }
+                .contentTransition(.opacity)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
+            .foregroundStyle(.primary)
+            .padding(.leading, 10).padding(.trailing, 18).padding(.vertical, 9)
+            .background(.quaternary.opacity(0.5), in: .capsule)
             .contentShape(.capsule)
-            .onTapGesture {
-                withAnimation(.spring(duration: 0.35, bounce: 0.22)) { mode = value }
+        }
+        .buttonStyle(.plain)
+        .tint(.primary)
+        .padding(.horizontal, 24)
+        .accessibilityLabel("Vibration")
+        .accessibilityValue("\(mode.title), \(mode.detail)")
+    }
+}
+
+/// Draws a mode's write pattern: one bar per message, hollow when nothing changes.
+private struct ModeGlyph: View {
+    let mode: BuzzMode
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(Array(mode.bars.enumerated()), id: \.offset) { _, bar in
+                Group {
+                    if bar.filled { Capsule().fill(.primary) } else { Capsule().strokeBorder(.primary, lineWidth: 1.5) }
+                }
+                .frame(width: 5, height: 16)
+                .offset(x: bar.offset)
             }
+        }
+        .frame(width: (mode.bars.last?.offset ?? 0) + 5, height: 16, alignment: .leading)
     }
 }
 

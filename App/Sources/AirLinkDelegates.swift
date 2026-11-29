@@ -43,6 +43,8 @@ extension AirLink: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect band: CBPeripheral) {
         guard band === peripheral else { return }
+        let description = "Band found: \(band.name ?? "Fitbit Air")"
+        Task { @MainActor in AirStatus.shared.band = description }
         if active != nil { publish("Connected, discovering tracker service") }
         if let rx, tx != nil {
             if rx.isNotifying { markReady() } else { band.setNotifyValue(true, for: rx) }
@@ -60,6 +62,10 @@ extension AirLink: CBCentralManagerDelegate, CBPeripheralDelegate {
             log("Band link failed: \(error?.localizedDescription ?? "unknown")")
             peripheral = nil
             resetLink()
+            queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, self.active == nil, self.peripheral == nil else { return }
+                self.ensureLink()
+            }
         }
     }
 

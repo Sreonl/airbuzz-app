@@ -179,7 +179,9 @@ static void run_case(const char* executable, const char* name, BandConfig config
         assert(event.type != 'R');
         observe(event, &seen, context.handoff_time);
     }
-    assert(seen.final == config.intensity);
+    int flipped = config.intensity == 2 ? 3 : 2;
+    bool pulse = operation == AB_OP_PULSE;
+    assert(seen.final == (pulse && success ? flipped : config.intensity));
     if (!config.drop_after_post) assert(seen.after_reset == 0);
     if (config.ignore_first) {
         assert(seen.links >= 3 && seen.sessions == 1);
@@ -204,14 +206,22 @@ static void run_case(const char* executable, const char* name, BandConfig config
         assert(aborted > 0 && context.done_time - aborted < 3);
         assert(seen.posts == 2);
     }
-    if (success) assert(context.intensity == config.intensity);
+    if (success) assert(context.intensity == (pulse ? flipped : config.intensity));
     if (operation == AB_OP_READ || config.bad_identity || config.ack_only) {
         assert(seen.applies == 0 && seen.posts == 0);
+    } else if (operation == AB_OP_SAME) {
+        assert(seen.applies == 0 && seen.posts == 1);
+    } else if (pulse) {
+        /* One change, never restored: the band pulses exactly once. */
+        assert(seen.applies == 1 && seen.values[0] == flipped);
+        assert(seen.posts == 1 && seen.reads >= 2);
     } else {
         assert(seen.applies == 2);
         assert(seen.values[0] == (config.intensity == 2 ? 3 : 2));
         assert(seen.values[1] == config.intensity);
-        if (operation == AB_OP_DOUBLE && !config.abort_after_post) {
+        if (operation == AB_OP_SPLIT) {
+            assert(seen.posts == 2 && seen.apply_times[1] - seen.apply_times[0] < 0.5);
+        } else if (operation == AB_OP_DOUBLE && !config.abort_after_post) {
             assert(seen.apply_times[1] - seen.apply_times[0] >= 0.7);
             assert(seen.posts == 2);
         } else if (config.restore_deadline || config.abort_after_post) {
@@ -335,6 +345,12 @@ int main(int argc, char** argv) {
         config.intensity = 3;
         run_case(argv[0], "tap high", config, AB_OP_TAP, true);
         run_case(argv[0], "double high", config, AB_OP_DOUBLE, true);
+        run_case(argv[0], "pulse high", config, AB_OP_PULSE, true);
+        config.intensity = 2;
+        run_case(argv[0], "pulse low", config, AB_OP_PULSE, true);
+        run_case(argv[0], "same low", config, AB_OP_SAME, true);
+        run_case(argv[0], "split low", config, AB_OP_SPLIT, true);
+        config.intensity = 3;
         config.partial_post = true;
         run_case(argv[0], "verify repair", config, AB_OP_TAP, true);
         config.partial_post = false; config.bad_identity = true;

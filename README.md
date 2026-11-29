@@ -25,9 +25,10 @@ There is no API to vibrate the band, so AirBuzz speaks its protocol directly:
 Bluetooth LE  →  Gattlink  →  DTLS 1.2 (PSK)  →  CoAP /settings
 ```
 
-It briefly changes the band's haptic intensity setting, which makes the motor pulse, then restores it. After each buzz it hands the link back so the Google Health app keeps syncing. An iOS 27 Shortcuts Notification automation runs the **Buzz My Air** App Intent, so AirBuzz never reads your notifications.
+It briefly changes the band's haptic intensity setting, which makes the motor pulse. A single buzz flips the setting between Low and High and leaves it there (changing it back would pulse again); a double buzz changes it and restores it. After each buzz it hands the link back so the Google Health app keeps syncing. An iOS 27 Shortcuts Notification automation runs the **Buzz My Air** App Intent, so AirBuzz never reads your notifications.
 
-- **Single** taps once. **Double** holds the alternate setting for 800 ms.
+- **Timer** sets a countdown on a dial, up to 60 minutes, and buzzes the band at zero. With the app open it buzzes directly; if iOS has suspended the app, a notification fires instead, and a Shortcuts notification automation on AirBuzz can run Buzz My Air.
+- **Vibration** picks how the setting is written: Quick (both values in one message), Flip (one change that stays), Same (the same value again), Split (two messages with no gap) or Double (two messages 800 ms apart). Bands differ in how many pulses each gives. A shortcut with no vibration chosen uses the one picked in the app.
 - Requests that arrive together run in order. Each one is capped at 25 seconds.
 
 ## Requirements

@@ -6,7 +6,11 @@
 extern "C" {
 #endif
 typedef struct AB_Session AB_Session;
-typedef enum { AB_OP_READ, AB_OP_TAP, AB_OP_DOUBLE } AB_Operation;
+/* TAP and DOUBLE change the strength and restore it: two pulses. PULSE changes
+ * it once and leaves it: one pulse. Done reports the strength now set.
+ * SAME rewrites the current strength; SPLIT is DOUBLE without the pause. Both
+ * exist to measure how a band responds. */
+typedef enum { AB_OP_READ, AB_OP_TAP, AB_OP_DOUBLE, AB_OP_PULSE, AB_OP_SAME, AB_OP_SPLIT } AB_Operation;
 enum { AB_OK = 0, AB_ERR_ARGUMENT = -1, AB_ERR_BUSY = -2, AB_ERR_MEMORY = -3,
        AB_ERR_STACK = -4, AB_ERR_TLS = -5, AB_ERR_TIMEOUT = -6,
        AB_ERR_COAP = -7, AB_ERR_SETTING = -8, AB_ERR_LINK = -9 };
