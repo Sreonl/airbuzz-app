@@ -20,24 +20,21 @@ env:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 1
 
-      - name: Sélectionner Xcode (SDK iOS 27)
-        uses: maxim-lobanov/setup-xcode@v1
+      - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
 
-      - name: Cache ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+      - uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ios-${{ hashFiles('Core/**', '.gitmodules') }}
+          key: ios-${{ hashFiles('Core/**') }}
           restore-keys: ios-
           max-size: 500M
 
@@ -45,15 +42,41 @@ jobs:
         run: |
           command -v cmake >/dev/null || brew install cmake
           command -v ninja >/dev/null || brew install ninja
+          command -v xcodegen >/dev/null || brew install xcodegen
 
-      - name: Build
+      - name: Compiler la bibliothèque C
         run: bash scripts/build.sh
+
+      - name: Générer le projet Xcode
+        id: xcodegen
+        run: |
+          SPEC=$(find . -name project.yml -not -path './Vendor/*' -not -path './build/*' | head -n 1)
+          echo "project.yml trouvé : $SPEC"
+          echo "dir=$(dirname "$SPEC")" >> "$GITHUB_OUTPUT"
+          xcodegen generate --spec "$SPEC"
+
+      - name: Archive (non signée)
+        working-directory: ${{ steps.xcodegen.outputs.dir }}
+        run: |
+          xcodebuild archive \
+            -project AirBuzz.xcodeproj \
+            -scheme AirBuzz \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$GITHUB_WORKSPACE/build/AirBuzz.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Créer l'IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/AirBuzz.xcarchive/Products/Applications/AirBuzz.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../AirBuzz-unsigned.ipa Payload)
 
       - uses: actions/upload-artifact@v4
         with:
-          name: core-ios
-          path: |
-            build/core-ios/libairbuzz.a
-            build/core-ios/ab_session.h
+          name: AirBuzz-ipa
+          path: build/AirBuzz-unsigned.ipa
           retention-days: 14
           if-no-files-found: error
