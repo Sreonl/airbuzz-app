@@ -21,17 +21,16 @@ args=(
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_C_FLAGS_RELEASE="$flags"
-    -DCMAKE_CXX_FLAGS_RELEASE="$flags"
     -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
     -DCMAKE_SYSTEM_NAME=iOS
     -DCMAKE_OSX_SYSROOT=iphoneos
     -DCMAKE_OSX_ARCHITECTURES=arm64
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=27.2
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0
 )
 
 # Cache de compilation si ccache est disponible
 if command -v ccache >/dev/null; then
-    args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+    args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache)
 fi
 
 cmake "${args[@]}"
