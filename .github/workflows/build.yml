@@ -1,37 +1,59 @@
-name: Build
+name: Build iOS
 
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
 jobs:
   build:
-    name: Build (${{ matrix.platform }})
-    runs-on: xcode-27
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos, ios]
+    runs-on: macos-latest
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout (avec sous-modules)
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 1
 
-      - name: Installer les dépendances
-        run: brew install cmake ninja
-
-      - name: Build ${{ matrix.platform }}
-        run: ./scripts/build-core.sh ${{ matrix.platform }}
-
-      - name: Upload des artefacts
-        uses: actions/upload-artifact@v4
+      - name: Sélectionner Xcode (SDK iOS 27)
+        uses: maxim-lobanov/setup-xcode@v1
         with:
-          name: core-${{ matrix.platform }}
+          xcode-version: latest-stable
+
+      - name: Cache ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ios-${{ hashFiles('Core/**', '.gitmodules') }}
+          restore-keys: ios-
+          max-size: 500M
+
+      - name: Dépendances
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v ninja >/dev/null || brew install ninja
+
+      - name: Build
+        run: bash scripts/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-ios
           path: |
-            build/core-${{ matrix.platform }}/libairbuzz.a
-            build/core-${{ matrix.platform }}/ab_session.h
-          if-no-files-found: warn
+            build/core-ios/libairbuzz.a
+            build/core-ios/ab_session.h
+          retention-days: 14
+          if-no-files-found: error
