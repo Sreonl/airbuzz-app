@@ -1,0 +1,37 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, ios]
+
+    steps:
+      - name: Checkout (avec sous-modules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Installer les dépendances
+        run: brew install cmake ninja
+
+      - name: Build ${{ matrix.platform }}
+        run: ./script/build.sh ${{ matrix.platform }}
+
+      - name: Upload des artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.platform }}
+          path: |
+            build/core-${{ matrix.platform }}/libairbuzz.a
+            build/core-${{ matrix.platform }}/ab_session.h
+          if-no-files-found: warn
