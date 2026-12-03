@@ -25,7 +25,7 @@ jobs:
         run: brew install cmake ninja
 
       - name: Build ${{ matrix.platform }}
-        run: ./script/build.sh ${{ matrix.platform }}
+        run: ./scripts/build-core.sh ${{ matrix.platform }}
 
       - name: Upload des artefacts
         uses: actions/upload-artifact@v4
