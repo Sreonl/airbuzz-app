@@ -23,7 +23,7 @@ args=(
 )
 if [[ "$platform" == ios ]]; then
     args+=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64
-           -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0)
+           -DCMAKE_OSX_DEPLOYMENT_TARGET=27.2)
 fi
 cmake "${args[@]}"
 cmake --build "$output" --parallel 8
